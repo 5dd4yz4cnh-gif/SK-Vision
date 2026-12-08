@@ -28,6 +28,7 @@ html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 -
 .scr{border-radius:16px;overflow:hidden;background:#000;aspect-ratio:16/9}
 .scr{transform:translateZ(0);-webkit-backface-visibility:hidden;backface-visibility:hidden}
 .scr iframe{width:100%;height:100%;border:0;display:block}
+.scr canvas{width:100%;height:100%;display:block;background:#000}
 .grab{height:34px;display:flex;align-items:center;justify-content:center}
 .grab::after{content:"";width:150px;height:9px;border-radius:9px;background:rgba(255,255,255,.4)}
 .held .grab::after{background:var(--acc)}
@@ -272,10 +273,25 @@ function spInit(){
 const ps = makePanel(`
   <div class="wbar"><b style="font-size:22px;align-self:center;margin-right:auto;padding-left:6px">🎮 PS5</b>
     <button data-act="psCode">Enter code</button><button data-act="psUnmute" class="psSnd">🔊 Sound</button><button data-act="psClose">Close</button></div>
-  <div class="scr"><video class="castV" playsinline autoplay muted></video></div>
+  <div class="scr"><canvas class="castC" width="1280" height="720"></canvas></div>
   <p class="sub psSt" style="margin:10px 6px 0">On your Mac open <b>raw.githack.com/Sudhakaran7/SK-Vision/main/cast.html</b> (Chrome is best), then Menu → PS5 cast → type the code.</p>`, 960, 'psp', 1950);
 ps.element.hidden = true;
 let castPeer = null;
+/* the stream plays in a tiny hidden <video>; frames are painted onto a canvas in the 3D screen
+   (iPhone drops video pictures inside tilted 3D layers, canvases don't have that bug) */
+const castV = document.createElement('video');
+castV.playsInline = true; castV.muted = true; castV.autoplay = true; castV.setAttribute('playsinline', '');
+castV.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1';
+document.body.appendChild(castV);
+const castC = q(ps, '.castC'), castX = castC.getContext('2d');
+function paintCast(){
+  if (castV.readyState >= 2 && !ps.element.hidden){
+    const vw = castV.videoWidth || 16, vh = castV.videoHeight || 9, k = Math.min(1280 / vw, 720 / vh), w = vw * k, h = vh * k;
+    castX.fillStyle = '#000'; castX.fillRect(0, 0, 1280, 720);
+    castX.drawImage(castV, (1280 - w) / 2, (720 - h) / 2, w, h);
+  }
+  if (castV.requestVideoFrameCallback) castV.requestVideoFrameCallback(paintCast); else requestAnimationFrame(paintCast);
+}
 const PH = (() => { const h = new URLSearchParams(location.search).get('ph'); if (!h) return {}; const [host, port] = h.split(':'); return {host, port: +port, path: '/', secure: false}; })();
 const psSt = t => { q(ps, '.psSt').textContent = t; };
 function loadScript(src){ return new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); }); }
@@ -291,12 +307,12 @@ async function castConnect(code){
   });
   castPeer.on('call', call => {
     call.answer();
-    call.on('stream', st => { const v = q(ps, '.castV'); v.srcObject = st; v.play().catch(() => {}); psSt('Live 🎮 Tap 🔊 Sound once for audio'); });
+    call.on('stream', st => { const first = !castV.srcObject; castV.srcObject = st; castV.play().catch(() => {}); if (first) paintCast(); psSt('Live 🎮 Tap 🔊 Sound once for audio'); });
     call.on('close', () => psSt('Stream ended. Click Start casting on the Mac again'));
   });
   castPeer.on('error', e => psSt(e.type === 'peer-unavailable' ? 'No Mac found with that code. Check the code on the cast page' : 'Connection problem: ' + e.type));
 }
-function psSound(){ const v = q(ps, '.castV'); if (!v.srcObject) return false; v.muted = false; v.volume = 1; v.play().catch(() => {}); q(ps, '.psSnd').textContent = '🔊 On'; return true; }
+function psSound(){ const v = castV; if (!v.srcObject) return false; v.muted = false; v.volume = 1; v.play().catch(() => {}); q(ps, '.psSnd').textContent = '🔊 On'; return true; }
 const SYMS = [['Apple', 'NASDAQ:AAPL'], ['Nvidia', 'NASDAQ:NVDA'], ['Tesla', 'NASDAQ:TSLA'], ['Bitcoin', 'BITSTAMP:BTCUSD'], ['Ethereum', 'BITSTAMP:ETHUSD'], ['USD/INR', 'FX_IDC:USDINR'], ['Gold', 'TVC:GOLD'], ['Crude oil', 'TVC:USOIL']];
 const INDIA = [['NIFTY 50', 'NSE:NIFTY'], ['Bank Nifty', 'NSE:BANKNIFTY'], ['Reliance', 'NSE:RELIANCE'], ['TCS', 'NSE:TCS'], ['HDFC Bank', 'NSE:HDFCBANK']];
 const stocks = makePanel(`
@@ -638,7 +654,7 @@ const acts = {
   kGo: () => { if (!kText.trim()) return toast('Type something first'); openWeb(kText.trim()); front(web); },
   kYT: () => { const id = parseId(kText); if (!id) return toast('Type or paste a YouTube link first'); loadYT(id); front(vid); toast('Tap the video once for sound'); },
   ringClose: () => hideRing(),
-  psHere: () => { front(ps); if (!q(ps, '.castV').srcObject) toast('Open the cast page on your Mac, then Menu → PS5 cast'); },
+  psHere: () => { front(ps); if (!castV.srcObject) toast('Open the cast page on your Mac, then Menu → PS5 cast'); },
   psCode: () => { toggleMenu(true); $('#castCode').focus(); },
   castGo: () => { castConnect($('#castCode').value.trim()); },
   psUnmute: () => { if (!psSound()) toast('Connect to your Mac first'); },
