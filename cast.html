@@ -56,14 +56,35 @@ function makePeer(){
     });
   });
 }
+/* low lag: prefer H.264 (hardware decode on iPhone), cap bitrate, keep frame rate over sharpness */
+function preferH264(sdp){
+  const lines = sdp.split('\r\n'), mi = lines.findIndex(l => l.startsWith('m=video'));
+  if (mi < 0) return sdp;
+  const h264 = lines.filter(l => /^a=rtpmap:\d+ H264\//.test(l)).map(l => l.match(/^a=rtpmap:(\d+)/)[1]);
+  if (!h264.length) return sdp;
+  const parts = lines[mi].split(' '), head = parts.slice(0, 3), pts = parts.slice(3);
+  lines[mi] = [...head, ...h264.filter(p => pts.includes(p)), ...pts.filter(p => !h264.includes(p))].join(' ');
+  return lines.join('\r\n');
+}
+function tune(c){
+  const pc = c.peerConnection; if (!pc) return;
+  for (const snd of pc.getSenders()){
+    if (!snd.track || snd.track.kind !== 'video') continue;
+    const p = snd.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
+    p.encodings[0].maxBitrate = 8000000; p.encodings[0].maxFramerate = 60; p.degradationPreference = 'maintain-framerate';
+    snd.setParameters(p).catch(() => {});
+  }
+}
 function callPhone(id){
-  const c = peer.call(id, stream); calls.push(c);
+  const c = peer.call(id, stream, {sdpTransform: preferH264}); calls.push(c);
+  setTimeout(() => tune(c), 1500); setTimeout(() => tune(c), 5000);
   st('Casting to your phone 🎮');
   c.on('close', () => st('Phone disconnected. It can reconnect with the same code'));
 }
 $('#go').onclick = async () => {
   try {
-    stream = await navigator.mediaDevices.getDisplayMedia({video: {frameRate: {ideal: 60}, width: {ideal: 1920}}, audio: true});
+    stream = await navigator.mediaDevices.getDisplayMedia({video: {frameRate: {ideal: 60, max: 60}, width: {ideal: 1280}, height: {ideal: 720}}, audio: true});
+    const vt = stream.getVideoTracks()[0]; try { vt.contentHint = 'motion'; } catch {}
   } catch { return st('Screen sharing was cancelled or blocked'); }
   $('#pv').srcObject = stream; $('#go').hidden = true; $('#stop').hidden = false;
   st(stream.getAudioTracks().length ? 'Casting with sound. Waiting for phone…' : 'Casting (no sound captured). Waiting for phone…');
